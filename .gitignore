@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.venv/
+.tools/
+.models/
+.hf-cache/
+/outputs/ai-qr-candidates/
+/outputs/ai-qr-jobs/
+__pycache__/
+*.pyc

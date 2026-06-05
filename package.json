@@ -1,0 +1,25 @@
+{
+  "name": "qrart-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "ai:blueprints": "node scripts/generate-ai-qr-blueprints.mjs",
+    "ai:prefetch": "node scripts/run-python.mjs ai/qr-diffusion/src/prefetch_models.py --config ai/qr-diffusion/config/pieczarka-archive.json",
+    "ai:generate": "node scripts/run-python.mjs ai/qr-diffusion/src/generate.py --config ai/qr-diffusion/config/pieczarka-archive.json --validate",
+    "ai:api": "node scripts/run-python.mjs ai/qr-diffusion/src/server.py",
+    "ai:validate": "node scripts/validate-ai-qr-candidates.mjs outputs/ai-qr-candidates ARCHIWUM",
+    "build": "npm run build -w @qrart/core && npm run build -w @qrart/cli && npm run build -w @qrart/web",
+    "doctor:windows": "powershell -ExecutionPolicy Bypass -File .\\doctor.ps1",
+    "dev": "npm run dev -w @qrart/web",
+    "test": "npm run test -w @qrart/core",
+    "typecheck": "npm run typecheck -w @qrart/core && npm run typecheck -w @qrart/cli && npm run typecheck -w @qrart/web"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

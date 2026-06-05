@@ -1,0 +1,21 @@
+{
+  "payload": "ARCHIWUM",
+  "width": 1024,
+  "height": 1024,
+  "control_image": "outputs/ai-qr-control/archiwum-qr-control-gray.png",
+  "init_image": "outputs/ai-qr-control/pieczarka-village-init.png",
+  "output_dir": "outputs/ai-qr-candidates",
+  "base_model": "stable-diffusion-v1-5/stable-diffusion-v1-5",
+  "controlnet_model": "monster-labs/control_v1p_sd15_qrcode_monster",
+  "controlnet_subfolder": "v2",
+  "prompt_file": "ai/qr-diffusion/prompts/pieczarka-village.txt",
+  "negative_prompt_file": "ai/qr-diffusion/prompts/negative.txt",
+  "num_candidates": 12,
+  "seed": 421337,
+  "steps": 36,
+  "guidance_scale": 7.2,
+  "strength": 0.74,
+  "controlnet_conditioning_scale": 0.82,
+  "control_guidance_start": 0.12,
+  "control_guidance_end": 0.78
+}

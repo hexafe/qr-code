@@ -1,0 +1,10 @@
+{
+  "payload": "ARCHIWUM",
+  "size": 1024,
+  "qrVersion": 1,
+  "qrMask": "auto",
+  "moduleSize": 16,
+  "controlImage": "outputs/ai-qr-control/archiwum-qr-control-gray.png",
+  "highContrastControlImage": "outputs/ai-qr-control/archiwum-qr-control.png",
+  "initImage": "outputs/ai-qr-control/pieczarka-village-init.png"
+}

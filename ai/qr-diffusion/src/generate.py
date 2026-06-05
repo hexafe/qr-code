@@ -106,28 +106,44 @@ def main() -> None:
 
     control_image = Image.open(repo_root / config["control_image"]).convert("RGB").resize((config["width"], config["height"]))
     init_image = Image.open(repo_root / config["init_image"]).convert("RGB").resize((config["width"], config["height"]))
+    ip_adapter_image = None
+    if config.get("ip_adapter_image"):
+        pipe.load_ip_adapter(
+            config["ip_adapter_model"],
+            subfolder=config.get("ip_adapter_subfolder", "models"),
+            weight_name=config.get("ip_adapter_weight_name", "ip-adapter_sd15.bin"),
+        )
+        pipe.set_ip_adapter_scale(float(config.get("ip_adapter_scale", 0.32)))
+        ip_adapter_image = Image.open(repo_root / config["ip_adapter_image"]).convert("RGB")
+
     prompt = read_text(config["prompt_file"])
     negative_prompt = read_text(config["negative_prompt_file"])
     base_seed = int(config["seed"])
+    target_passes = int(config.get("target_passes", config["num_candidates"]))
+    passed_results = 0
     random.seed(base_seed)
 
     results = []
     for index in range(int(config["num_candidates"])):
         seed = base_seed + index * 9973
         generator = torch.Generator(device=device).manual_seed(seed)
-        image = pipe(
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-            image=init_image,
-            control_image=control_image,
-            num_inference_steps=int(config["steps"]),
-            guidance_scale=float(config["guidance_scale"]),
-            strength=float(config["strength"]),
-            controlnet_conditioning_scale=float(config["controlnet_conditioning_scale"]),
-            control_guidance_start=float(config["control_guidance_start"]),
-            control_guidance_end=float(config["control_guidance_end"]),
-            generator=generator,
-        ).images[0]
+        pipe_kwargs = {
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "image": init_image,
+            "control_image": control_image,
+            "num_inference_steps": int(config["steps"]),
+            "guidance_scale": float(config["guidance_scale"]),
+            "strength": float(config["strength"]),
+            "controlnet_conditioning_scale": float(config["controlnet_conditioning_scale"]),
+            "control_guidance_start": float(config["control_guidance_start"]),
+            "control_guidance_end": float(config["control_guidance_end"]),
+            "generator": generator,
+        }
+        if ip_adapter_image is not None:
+            pipe_kwargs["ip_adapter_image"] = ip_adapter_image
+
+        image = pipe(**pipe_kwargs).images[0]
 
         file_path = output_dir / f"pieczarka-archiwum-{index:03d}-seed-{seed}.png"
         image.save(file_path)
@@ -147,10 +163,16 @@ def main() -> None:
         results.append(result)
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
+        if validation["ok"] is True:
+            passed_results += 1
+            if target_passes > 0 and passed_results >= target_passes:
+                break
+
     manifest = {
         "config": config,
         "device": device,
         "results": results,
+        "passed_results": passed_results,
     }
     (output_dir / "generation-manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 

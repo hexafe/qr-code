@@ -77,6 +77,21 @@ def main() -> None:
             ],
         },
     ]
+    if config.get("ip_adapter_model"):
+        subfolder = config.get("ip_adapter_subfolder", "models")
+        weight_name = config.get("ip_adapter_weight_name", "ip-adapter_sd15.bin")
+        downloads.append(
+            {
+                "name": "ip_adapter",
+                "repo_id": config["ip_adapter_model"],
+                "allow_patterns": None
+                if args.full
+                else [
+                    f"{subfolder}/{weight_name}",
+                    f"{subfolder}/image_encoder/**",
+                ],
+            }
+        )
 
     for item in downloads:
         print(f"Downloading {item['name']} model: {item['repo_id']}", flush=True)

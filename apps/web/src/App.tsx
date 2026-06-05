@@ -24,15 +24,22 @@ import type {
   PixelRegion,
   QrWarning
 } from "@qrart/core";
-import { createDemoImageData, downloadCanvasPng, imageDataFromPlain, loadImageFile } from "./lib/image";
+import { createDemoImageData, downloadCanvasPng, imageDataFromPlain, imageDataToDataUrl, loadImageFile } from "./lib/image";
 import { decodeCanvas } from "./lib/decode";
 import type { RenderWorkerRequest, RenderWorkerResponse } from "./workers/render.worker";
 
 type RenderStatus = "idle" | "rendering" | "ready" | "error";
 type AiPreset = "preview" | "final";
+type AiReadabilityMode = "max_hidden" | "balanced" | "readable";
+type ReferenceMode = "none" | "integrate" | "style";
 type AiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 const API_BASE = import.meta.env.VITE_QRART_API_URL ?? "http://127.0.0.1:7865";
+const AI_VISIBILITY_SETTINGS: Record<AiReadabilityMode, { strength: number; control: number; candidates: number }> = {
+  max_hidden: { strength: 0.84, control: 0.68, candidates: 4 },
+  balanced: { strength: 0.74, control: 0.86, candidates: 4 },
+  readable: { strength: 0.58, control: 1.15, candidates: 4 }
+};
 
 interface DragState {
   offsetX: number;
@@ -81,6 +88,8 @@ interface AiJob {
   progress: string;
   error: string | null;
   results: AiCandidate[];
+  attempted_count: number;
+  rejected_count: number;
   logs: string[];
 }
 
@@ -214,12 +223,16 @@ export default function App() {
   const [stealth, setStealth] = useState(0.52);
   const [contrastBoost, setContrastBoost] = useState(0.48);
   const [aiPreset, setAiPreset] = useState<AiPreset>("preview");
+  const [aiReadabilityMode, setAiReadabilityMode] = useState<AiReadabilityMode>("balanced");
+  const [referenceMode, setReferenceMode] = useState<ReferenceMode>("style");
+  const [referenceImageDataUrl, setReferenceImageDataUrl] = useState<string | null>(null);
+  const [referenceImageName, setReferenceImageName] = useState<string | null>(null);
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiNegativePrompt, setAiNegativePrompt] = useState("");
   const [aiCandidates, setAiCandidates] = useState(4);
   const [aiSeed, setAiSeed] = useState(421337);
   const [aiStrength, setAiStrength] = useState(0.74);
-  const [aiControlScale, setAiControlScale] = useState(0.82);
+  const [aiControlScale, setAiControlScale] = useState(0.86);
   const [aiHealth, setAiHealth] = useState<ApiHealth | null>(null);
   const [aiApiError, setAiApiError] = useState<string | null>(null);
   const [aiJob, setAiJob] = useState<AiJob | null>(null);
@@ -339,6 +352,8 @@ export default function App() {
 
     const image = await loadImageFile(file);
     setBaseImage(image);
+    setReferenceImageDataUrl(imageDataToDataUrl(image));
+    setReferenceImageName(file.name);
     setRegion(initialRegion(image));
     setResult(null);
     setDecodeStatus("Not scanned");
@@ -349,6 +364,14 @@ export default function App() {
     const centerX = region.x + region.size / 2;
     const centerY = region.y + region.size / 2;
     setRegion(clampRegion({ x: centerX - nextSize / 2, y: centerY - nextSize / 2, size: nextSize }, baseImage));
+  }
+
+  function updateAiReadabilityMode(nextMode: AiReadabilityMode): void {
+    const defaults = AI_VISIBILITY_SETTINGS[nextMode];
+    setAiReadabilityMode(nextMode);
+    setAiStrength(defaults.strength);
+    setAiControlScale(defaults.control);
+    setAiCandidates(defaults.candidates);
   }
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>): void {
@@ -470,6 +493,9 @@ export default function App() {
           prompt: aiPrompt,
           negative_prompt: aiNegativePrompt,
           preset: aiPreset,
+          readability_mode: aiReadabilityMode,
+          reference_mode: referenceImageDataUrl ? referenceMode : "none",
+          reference_image_data_url: referenceImageDataUrl,
           num_candidates: aiCandidates,
           seed: aiSeed,
           strength: aiStrength,
@@ -514,7 +540,7 @@ export default function App() {
   const score = result?.estimate.score ?? 0;
   const sizeRatio = region.size / Math.min(baseImage.width, baseImage.height);
   const aiBusy = aiJob?.status === "queued" || aiJob?.status === "running";
-  const aiGoodCandidates = aiJob?.results.filter((candidate) => candidate.ok).length ?? 0;
+  const aiGoodCandidates = aiJob?.results.length ?? 0;
 
   return (
     <main className="app-shell">
@@ -620,6 +646,44 @@ export default function App() {
             </select>
           </label>
         </div>
+
+        <div className="field-grid">
+          <label className="field">
+            <span>QR visibility</span>
+            <select value={aiReadabilityMode} onChange={(event) => updateAiReadabilityMode(event.target.value as AiReadabilityMode)}>
+              <option value="max_hidden">Max hidden</option>
+              <option value="balanced">Balanced</option>
+              <option value="readable">Readable QR</option>
+            </select>
+          </label>
+
+          <label className="field">
+            <span>Reference</span>
+            <select value={referenceMode} onChange={(event) => setReferenceMode(event.target.value as ReferenceMode)}>
+              <option value="style">Style guide</option>
+              <option value="integrate">Integrate image</option>
+              <option value="none">Ignore image</option>
+            </select>
+          </label>
+        </div>
+
+        {referenceImageName ? (
+          <div className="reference-chip">
+            <ImagePlus size={16} aria-hidden="true" />
+            <span>{referenceImageName}</span>
+            <button
+              type="button"
+              className="mini-icon-button"
+              onClick={() => {
+                setReferenceImageDataUrl(null);
+                setReferenceImageName(null);
+              }}
+              title="Clear AI reference image"
+            >
+              <XCircle size={15} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
 
         <label className="field">
           <span>AI prompt</span>
@@ -777,10 +841,18 @@ export default function App() {
                 <strong>{aiJob.id.slice(-8)}</strong>
               </div>
               <div>
-                <span>Decoded</span>
+                <span>Readable</span>
                 <strong>
-                  {aiGoodCandidates}/{aiJob.results.length}
+                  {aiGoodCandidates}/{aiCandidates}
                 </strong>
+              </div>
+              <div>
+                <span>Tested</span>
+                <strong>{aiJob.attempted_count}</strong>
+              </div>
+              <div>
+                <span>Rejected</span>
+                <strong>{aiJob.rejected_count}</strong>
               </div>
             </div>
             {aiJob.error ? (
@@ -800,7 +872,7 @@ export default function App() {
                     rel="noreferrer"
                   >
                     {candidate.url ? <img src={apiFileUrl(candidate.url)} alt={`AI QR candidate ${candidate.index + 1}`} /> : null}
-                    <span>{candidate.ok ? `Decoded ${candidate.decoded}` : candidate.decoded || "No decode"}</span>
+                    <span>Decoded {candidate.decoded}</span>
                   </a>
                 ))}
               </div>

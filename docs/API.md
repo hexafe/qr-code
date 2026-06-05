@@ -18,6 +18,9 @@ The Windows launcher starts the API on `http://127.0.0.1:7865` by default.
 {
   "payload": "ARCHIWUM",
   "preset": "preview",
+  "readability_mode": "balanced",
+  "reference_mode": "style",
+  "reference_image_data_url": "data:image/png;base64,...",
   "num_candidates": 4,
   "seed": 421337,
   "strength": 0.74,
@@ -32,4 +35,16 @@ Preset defaults:
 - `preview`: 768x768, 4 candidates, 24 steps.
 - `final`: 1024x1024, 12 candidates, 36 steps.
 
-The backend runs one Stable Diffusion job at a time. Each candidate is validated with ZXing; the web UI marks candidates that decode to the requested payload.
+QR visibility modes:
+
+- `max_hidden`: lower QR ControlNet weight, more denoising, more internal attempts.
+- `balanced`: default tradeoff between visual blending and decoder reliability.
+- `readable`: stronger QR ControlNet weight and lower denoising for easier scanning.
+
+Reference modes:
+
+- `style`: uploaded image is passed through IP-Adapter as image/style guidance while the QR scene is generated.
+- `integrate`: uploaded image is used as the img2img init image and the QR structure is blended into it.
+- `none`: ignore uploaded image and use the generated Pieczargotchi scene init image.
+
+The backend runs one Stable Diffusion job at a time. It may generate more internal attempts than requested candidates. Every PNG is validated with ZXing, and only candidates that decode to the requested payload are returned in `results`. Rejected images are counted in `rejected_count` but are not shown as usable candidates.

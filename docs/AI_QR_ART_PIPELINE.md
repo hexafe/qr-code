@@ -15,8 +15,9 @@ Generate a QR image that decodes to `ARCHIWUM` while visually reading as a natur
 ## Model Stack
 
 - ControlNet: `monster-labs/control_v1p_sd15_qrcode_monster`, subfolder `v2`
+- Image reference adapter: `h94/IP-Adapter`, `models/ip-adapter_sd15.bin`
 - Base model default: `stable-diffusion-v1-5/stable-diffusion-v1-5`
-- Runtime: Hugging Face Diffusers, `StableDiffusionControlNetImg2ImgPipeline`
+- Runtime: Hugging Face Diffusers, `StableDiffusionControlNetImg2ImgPipeline`, optional IP-Adapter image prompt
 - Validation: local ZXing check via `scripts/check-zxing.mjs`
 
 The default config is `ai/qr-diffusion/config/pieczarka-archive.json`.
@@ -68,6 +69,13 @@ The default config is `ai/qr-diffusion/config/pieczarka-archive.json`.
 
 ## Tuning Rules
 
+- User-facing modes map to QR Code Monster guidance tradeoffs:
+  - `max_hidden`: lower ControlNet scale and more attempts; visually subtle but rejects more outputs.
+  - `balanced`: default guidance and denoising.
+  - `readable`: higher ControlNet scale and lower denoising; more visible QR structure but higher scan rate.
+- If an input image should remain recognizable, use `reference_mode=integrate`.
+- If an input image should only guide color/style/composition, use `reference_mode=style`; this loads IP-Adapter and keeps the QR scene layout controlled by QR Code Monster.
+- Every candidate must pass decoder validation. Non-decoding outputs are internal rejects, not user candidates.
 - If QR is too obvious: lower `controlnet_conditioning_scale`, increase `control_guidance_start`, lower `control_guidance_end`, and use more natural scene structures in the prompt.
 - If QR does not decode: raise `controlnet_conditioning_scale`, lower `strength`, use fewer distractor prompt elements, and generate more candidates.
 - If the output looks like a QR on a sign: add `signboard`, `plaque`, `poster`, and `flat rectangular panel` to the negative prompt.

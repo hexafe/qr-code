@@ -5,10 +5,12 @@ A local-first QR code art generator for Windows. It combines a React webapp, a P
 ## What It Does
 
 - Generates AI QR art with Stable Diffusion 1.5 + QR Code Monster ControlNet.
+- Supports Max hidden, Balanced, and Readable QR generation modes.
+- Uses uploaded images either as the img2img base or as IP-Adapter style guidance.
 - Defaults to payload `ARCHIWUM` for the Pieczargotchi archive scene.
 - Runs a local FastAPI backend and a local Vite webapp from one launcher.
 - Downloads all required Python packages and Hugging Face model weights during setup.
-- Validates generated candidates with ZXing and marks candidates that decode correctly.
+- Validates generated attempts with ZXing and only exposes images that decode correctly as usable candidates.
 - Generates QR matrices from URL/text payloads with high error correction by default.
 - Embeds the QR into an image using luma-preserving halftone and soft-blend modes.
 

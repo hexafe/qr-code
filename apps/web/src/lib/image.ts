@@ -40,6 +40,20 @@ export async function loadImageFile(file: File, maxEdge = 1600): Promise<ImageDa
   return context.getImageData(0, 0, width, height);
 }
 
+export function imageDataToDataUrl(image: ImageData): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext("2d");
+
+  if (!context) {
+    throw new Error("Could not create image canvas.");
+  }
+
+  context.putImageData(image, 0, 0);
+  return canvas.toDataURL("image/png");
+}
+
 export function downloadCanvasPng(canvas: HTMLCanvasElement, filename: string): void {
   const link = document.createElement("a");
   link.download = filename;

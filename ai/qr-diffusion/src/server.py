@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import json
 import os
 import queue
@@ -18,6 +20,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
+from PIL import Image
 from pydantic import BaseModel, Field
 
 
@@ -27,12 +30,45 @@ JOBS_DIR = REPO_ROOT / "outputs" / "ai-qr-jobs"
 NODE = shutil.which("node") or "node"
 PYTHON = sys.executable
 
+READABILITY_PRESETS: dict[str, dict[str, Any]] = {
+    "max_hidden": {
+        "controlnet_conditioning_scale": 0.68,
+        "control_guidance_start": 0.18,
+        "control_guidance_end": 0.66,
+        "strength": 0.84,
+        "guidance_scale": 7.6,
+        "attempt_multiplier": 4,
+        "ip_adapter_scale": 0.42,
+    },
+    "balanced": {
+        "controlnet_conditioning_scale": 0.86,
+        "control_guidance_start": 0.1,
+        "control_guidance_end": 0.8,
+        "strength": 0.74,
+        "guidance_scale": 7.2,
+        "attempt_multiplier": 3,
+        "ip_adapter_scale": 0.32,
+    },
+    "readable": {
+        "controlnet_conditioning_scale": 1.15,
+        "control_guidance_start": 0.0,
+        "control_guidance_end": 0.95,
+        "strength": 0.58,
+        "guidance_scale": 6.8,
+        "attempt_multiplier": 2,
+        "ip_adapter_scale": 0.22,
+    },
+}
+
 
 class JobRequest(BaseModel):
     payload: str = Field(default="ARCHIWUM", min_length=1, max_length=180)
     prompt: str | None = Field(default=None, max_length=5000)
     negative_prompt: str | None = Field(default=None, max_length=5000)
     preset: Literal["preview", "final"] = "preview"
+    readability_mode: Literal["max_hidden", "balanced", "readable"] = "balanced"
+    reference_mode: Literal["none", "integrate", "style"] = "none"
+    reference_image_data_url: str | None = Field(default=None, max_length=16_000_000)
     num_candidates: int | None = Field(default=None, ge=1, le=24)
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
     width: int | None = Field(default=None, ge=512, le=1536)
@@ -57,6 +93,8 @@ class JobRecord:
         self.progress = "queued"
         self.error: str | None = None
         self.results: list[dict[str, Any]] = []
+        self.attempted_count = 0
+        self.rejected_count = 0
         self.logs: list[str] = []
         self.process: subprocess.Popen[str] | None = None
         self.cancel_requested = False
@@ -74,17 +112,22 @@ class JobRecord:
             self.logs = self.logs[-120:]
             self.updated_at = datetime.now(timezone.utc).isoformat()
 
-    def append_result(self, result: dict[str, Any]) -> None:
-        file_name = result.get("file_name")
-        if file_name:
-            result["url"] = f"/api/jobs/{self.id}/files/{file_name}"
-
+    def record_candidate(self, result: dict[str, Any]) -> None:
         with self.lock:
-            self.results.append(result)
+            self.attempted_count += 1
+            if result.get("ok") is True:
+                file_name = result.get("file_name")
+                if file_name:
+                    result["url"] = f"/api/jobs/{self.id}/files/{file_name}"
+                self.results.append(result)
+            else:
+                self.rejected_count += 1
             self.updated_at = datetime.now(timezone.utc).isoformat()
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
+            request = self.request.model_dump(exclude={"reference_image_data_url"})
+            request["has_reference_image"] = self.request.reference_image_data_url is not None
             return {
                 "id": self.id,
                 "status": self.status,
@@ -92,8 +135,10 @@ class JobRecord:
                 "updated_at": self.updated_at,
                 "progress": self.progress,
                 "error": self.error,
-                "request": self.request.model_dump(),
+                "request": request,
                 "results": list(self.results),
+                "attempted_count": self.attempted_count,
+                "rejected_count": self.rejected_count,
                 "logs": list(self.logs[-40:]),
             }
 
@@ -125,14 +170,52 @@ def read_text(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8").strip()
 
 
+def write_reference_image(job: JobRecord) -> Path | None:
+    if not job.request.reference_image_data_url or job.request.reference_mode == "none":
+        return None
+
+    raw = job.request.reference_image_data_url
+    if "," in raw and raw.startswith("data:"):
+        raw = raw.split(",", 1)[1]
+
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError) as error:
+        raise RuntimeError("Reference image is not valid base64 data.") from error
+
+    reference_path = job.job_dir / "reference.png"
+    reference_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = job.job_dir / "reference-upload"
+    temp_path.write_bytes(data)
+
+    try:
+        image = Image.open(temp_path).convert("RGB")
+        image.save(reference_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+    return reference_path
+
+
 def apply_preset(config: dict[str, Any], request: JobRequest) -> None:
     if request.preset == "preview":
         config.update({"width": 768, "height": 768, "num_candidates": 4, "steps": 24})
     else:
         config.update({"width": 1024, "height": 1024, "num_candidates": 12, "steps": 36})
 
+    readability = READABILITY_PRESETS[request.readability_mode]
+    config.update(
+        {
+            "controlnet_conditioning_scale": readability["controlnet_conditioning_scale"],
+            "control_guidance_start": readability["control_guidance_start"],
+            "control_guidance_end": readability["control_guidance_end"],
+            "strength": readability["strength"],
+            "guidance_scale": readability["guidance_scale"],
+            "ip_adapter_scale": readability["ip_adapter_scale"],
+        }
+    )
+
     for key in [
-        "num_candidates",
         "seed",
         "width",
         "height",
@@ -147,6 +230,10 @@ def apply_preset(config: dict[str, Any], request: JobRequest) -> None:
         if value is not None:
             config[key] = value
 
+    target_passes = int(request.num_candidates or config["num_candidates"])
+    attempt_multiplier = int(readability["attempt_multiplier"])
+    config["target_passes"] = target_passes
+    config["num_candidates"] = max(target_passes, target_passes * attempt_multiplier)
     config["payload"] = request.payload
 
 
@@ -180,6 +267,7 @@ def run_blueprints(job: JobRecord, config: dict[str, Any]) -> None:
 def prepare_job_config(job: JobRecord) -> Path:
     config = load_json(DEFAULT_CONFIG)
     apply_preset(config, job.request)
+    reference_path = write_reference_image(job)
 
     output_dir = job.job_dir / "candidates"
     config["output_dir"] = str(output_dir.relative_to(REPO_ROOT)).replace("\\", "/")
@@ -192,6 +280,10 @@ def prepare_job_config(job: JobRecord) -> Path:
     config["negative_prompt_file"] = str(negative_file.relative_to(REPO_ROOT)).replace("\\", "/")
 
     run_blueprints(job, config)
+    if reference_path and job.request.reference_mode == "integrate":
+        config["init_image"] = str(reference_path.relative_to(REPO_ROOT)).replace("\\", "/")
+    elif reference_path and job.request.reference_mode == "style":
+        config["ip_adapter_image"] = str(reference_path.relative_to(REPO_ROOT)).replace("\\", "/")
 
     config_path = job.job_dir / "config.json"
     write_json(config_path, config)
@@ -242,8 +334,8 @@ def run_generation(job: JobRecord, config_path: Path) -> None:
             job.append_log(line)
             continue
 
-        job.append_result(result)
-        job.update(progress=f"candidate {len(job.results)} complete")
+        job.record_candidate(result)
+        job.update(progress=f"{len(job.results)} readable / {job.attempted_count} tested")
 
     code = process.wait()
     job.update(process=None)
@@ -255,7 +347,12 @@ def run_generation(job: JobRecord, config_path: Path) -> None:
     if code != 0:
         raise RuntimeError(f"Generation failed with exit code {code}.")
 
-    job.update(status="succeeded", progress="done")
+    if not job.results:
+        raise RuntimeError("No generated image passed QR readability validation.")
+
+    target = int(job.request.num_candidates or 0)
+    progress = "done" if not target or len(job.results) >= target else f"done with {len(job.results)} readable candidates"
+    job.update(status="succeeded", progress=progress)
 
 
 def worker_loop() -> None:
@@ -345,6 +442,7 @@ def defaults() -> dict[str, Any]:
             "preview": {"width": 768, "height": 768, "num_candidates": 4, "steps": 24},
             "final": {"width": 1024, "height": 1024, "num_candidates": 12, "steps": 36},
         },
+        "readability_modes": READABILITY_PRESETS,
     }
 
 

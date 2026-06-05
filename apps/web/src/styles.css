@@ -258,6 +258,28 @@ input[type="number"] {
   line-height: 1.25;
 }
 
+.reference-chip {
+  display: grid;
+  grid-template-columns: 18px 1fr 34px;
+  gap: 8px;
+  align-items: center;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid rgba(29, 127, 114, 0.24);
+  border-radius: 8px;
+  background: #e5f3ef;
+  color: #145f55;
+}
+
+.reference-chip span {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .canvas-section {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

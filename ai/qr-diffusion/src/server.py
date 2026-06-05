@@ -29,6 +29,7 @@ DEFAULT_CONFIG = REPO_ROOT / "ai" / "qr-diffusion" / "config" / "pieczarka-archi
 JOBS_DIR = REPO_ROOT / "outputs" / "ai-qr-jobs"
 NODE = shutil.which("node") or "node"
 PYTHON = sys.executable
+CUDA_UNAVAILABLE_MESSAGE = "CUDA is not available. Enable slow CPU generation to continue."
 
 READABILITY_PRESETS: dict[str, dict[str, Any]] = {
     "max_hidden": {
@@ -428,6 +429,7 @@ def health() -> dict[str, Any]:
         "hf_home": os.environ.get("HF_HOME", str(REPO_ROOT / ".models" / "huggingface")),
     }
     status.update(probe_torch())
+    status["cpu_fallback_available"] = status.get("cuda") is False and not status.get("runtime_error")
     return status
 
 
@@ -448,6 +450,13 @@ def defaults() -> dict[str, Any]:
 
 @app.post("/api/jobs")
 def create_job(request: JobRequest) -> dict[str, Any]:
+    runtime = probe_torch()
+    if not request.allow_cpu and runtime.get("cuda") is not True:
+        detail = CUDA_UNAVAILABLE_MESSAGE
+        if runtime.get("runtime_error"):
+            detail = f"{detail} Runtime probe failed: {runtime['runtime_error']}"
+        raise HTTPException(status_code=409, detail=detail)
+
     job_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
     job = JobRecord(job_id=job_id, request=request, job_dir=JOBS_DIR / job_id)
     jobs[job_id] = job

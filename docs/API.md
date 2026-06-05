@@ -25,6 +25,7 @@ The Windows launcher starts the API on `http://127.0.0.1:7865` by default.
   "seed": 421337,
   "strength": 0.74,
   "controlnet_conditioning_scale": 0.82,
+  "allow_cpu": false,
   "prompt": "pixel art mushroom village...",
   "negative_prompt": "signboard, plaque, poster..."
 }
@@ -48,3 +49,9 @@ Reference modes:
 - `none`: ignore uploaded image and use the generated Pieczargotchi scene init image.
 
 The backend runs one Stable Diffusion job at a time. It may generate more internal attempts than requested candidates. Every PNG is validated with ZXing, and only candidates that decode to the requested payload are returned in `results`. Rejected images are counted in `rejected_count` but are not shown as usable candidates.
+
+Runtime behavior:
+
+- If CUDA is available, jobs run on CUDA automatically.
+- If CUDA is not available and `allow_cpu` is `false`, `POST /api/jobs` returns `409` with `CUDA is not available. Enable slow CPU generation to continue.`
+- If CUDA is not available and `allow_cpu` is `true`, the backend starts the same validation workflow on CPU. This is a fallback path and can be very slow.

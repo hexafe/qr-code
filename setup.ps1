@@ -64,9 +64,10 @@ function Get-UvExe {
 Write-Step "Checking NVIDIA GPU"
 $nvidia = Get-Command nvidia-smi -ErrorAction SilentlyContinue
 if (!$nvidia) {
-  throw "nvidia-smi was not found. Install/update the NVIDIA driver first, then rerun setup.ps1."
+  Write-Warning "nvidia-smi was not found. CUDA acceleration will not be available unless the NVIDIA driver is installed."
+} else {
+  & $nvidia.Source
 }
-& $nvidia.Source
 
 $nodeTools = Get-PortableNode
 $uv = Get-UvExe
@@ -82,11 +83,11 @@ Write-Step "Installing PyTorch CUDA wheels"
 Write-Step "Installing QR diffusion runtime"
 & $uv pip install --python $python -r "ai\qr-diffusion\requirements-runtime.txt"
 
-Write-Step "Verifying CUDA from PyTorch"
+Write-Step "Checking PyTorch acceleration"
 $cuda = & $python -c "import torch; print(torch.cuda.is_available()); print(torch.version.cuda); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'NO CUDA')"
 Write-Host $cuda
 if ($cuda[0] -ne "True") {
-  throw "PyTorch installed, but CUDA is not available. Check NVIDIA driver compatibility and rerun setup.ps1."
+  Write-Warning "PyTorch installed, but CUDA is not available. The web app will offer slow CPU generation after explicit confirmation."
 }
 
 Write-Step "Installing Node dependencies"

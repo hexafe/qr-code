@@ -19,7 +19,8 @@ A local-first QR code art generator for Windows. It combines a React webapp, a P
 Requirements:
 
 - Windows 10/11 x64
-- NVIDIA GPU with current driver; `nvidia-smi` must work in PowerShell
+- NVIDIA GPU with current driver is strongly recommended for AI generation.
+- CPU fallback is available after an explicit warning, but Stable Diffusion can be very slow without CUDA.
 - Internet access for npm, PyTorch, uv, and Hugging Face downloads
 
 ```powershell
@@ -29,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 powershell -ExecutionPolicy Bypass -File .\launch.ps1
 ```
 
-`setup.ps1` installs portable Node.js, installs `uv`, creates `.venv`, installs CUDA PyTorch, installs the diffusion backend, builds the webapp, and downloads Stable Diffusion + QR Code Monster weights into `.models\huggingface`.
+`setup.ps1` installs portable Node.js, installs `uv`, creates `.venv`, installs PyTorch, installs the diffusion backend, builds the webapp, and downloads Stable Diffusion + QR Code Monster weights into `.models\huggingface`. If CUDA is not available, setup continues and the webapp exposes a slow CPU fallback option.
 
 `launch.ps1` starts:
 

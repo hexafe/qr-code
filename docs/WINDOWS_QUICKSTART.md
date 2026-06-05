@@ -5,11 +5,11 @@ This repo is designed to be cloned from GitHub and launched from PowerShell.
 ## Supported Target
 
 - Windows 10/11 x64
-- NVIDIA GPU with working `nvidia-smi`
-- Current NVIDIA driver compatible with CUDA 12.x PyTorch wheels
+- NVIDIA GPU with working `nvidia-smi` is strongly recommended
+- Current NVIDIA driver compatible with CUDA 12.x PyTorch wheels for fast generation
 - Internet access for npm, uv, PyTorch wheels, and Hugging Face model downloads
 
-CPU generation is intentionally not the default. Stable Diffusion + ControlNet candidate generation is GPU-oriented.
+CPU generation is intentionally not the default. Stable Diffusion + ControlNet candidate generation is GPU-oriented, but the webapp can run a slow CPU fallback after explicit confirmation.
 
 ## Install
 
@@ -28,7 +28,7 @@ The setup script performs user-scope installation only:
 - Runs `npm install` and `npm run build`.
 - Generates QR control blueprints.
 - Downloads Stable Diffusion 1.5 and QR Code Monster v2 into `.models\huggingface`.
-- Verifies `torch.cuda.is_available()`.
+- Checks `torch.cuda.is_available()` and warns when CUDA is not available.
 
 ## Launch
 

@@ -237,6 +237,11 @@ input[type="number"] {
   color: #145f55;
 }
 
+.ai-health.warn {
+  background: #fff0dd;
+  color: #7d4f16;
+}
+
 .ai-health.offline {
   background: #fff0dd;
   color: #7d4f16;
@@ -456,6 +461,44 @@ canvas:active {
 .warning.danger {
   background: #fde7e4;
   color: #8a2c29;
+}
+
+.cpu-fallback-warning > div {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cpu-fallback-warning strong {
+  font-size: 0.9rem;
+}
+
+.cpu-fallback-warning p {
+  color: inherit;
+  font-size: 0.86rem;
+}
+
+.checkbox-line {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  width: fit-content;
+  min-width: 0;
+  color: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.checkbox-line input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #1d7f72;
+}
+
+.checkbox-line span {
+  overflow-wrap: anywhere;
 }
 
 .ai-job-stack {

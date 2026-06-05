@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEve
 import {
   AlertTriangle,
   CheckCircle2,
+  Cpu,
   Download,
   Eye,
   EyeOff,
@@ -35,6 +36,7 @@ type ReferenceMode = "none" | "integrate" | "style";
 type AiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 const API_BASE = import.meta.env.VITE_QRART_API_URL ?? "http://127.0.0.1:7865";
+const CPU_FALLBACK_MESSAGE = "CUDA is not available. Enable slow CPU generation to continue.";
 const AI_VISIBILITY_SETTINGS: Record<AiReadabilityMode, { strength: number; control: number; candidates: number }> = {
   max_hidden: { strength: 0.84, control: 0.68, candidates: 4 },
   balanced: { strength: 0.74, control: 0.86, candidates: 4 },
@@ -52,6 +54,7 @@ interface ApiHealth {
   device?: string | null;
   torch?: string;
   runtime_error?: string;
+  cpu_fallback_available?: boolean;
   vram?: {
     free: number;
     total: number;
@@ -155,6 +158,19 @@ function vramLabel(health: ApiHealth | null): string {
   return `${free.toFixed(1)} GB free / ${total.toFixed(1)} GB`;
 }
 
+async function readApiError(response: Response): Promise<string> {
+  try {
+    const body = await response.json();
+    if (typeof body.detail === "string") {
+      return body.detail;
+    }
+  } catch {
+    // Fall through to the generic status message.
+  }
+
+  return `Request failed: ${response.status}`;
+}
+
 function drawPreview(
   canvas: HTMLCanvasElement,
   image: ImageData,
@@ -235,6 +251,7 @@ export default function App() {
   const [aiControlScale, setAiControlScale] = useState(0.86);
   const [aiHealth, setAiHealth] = useState<ApiHealth | null>(null);
   const [aiApiError, setAiApiError] = useState<string | null>(null);
+  const [allowCpuGeneration, setAllowCpuGeneration] = useState(false);
   const [aiJob, setAiJob] = useState<AiJob | null>(null);
   const [showBefore, setShowBefore] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
@@ -293,6 +310,21 @@ export default function App() {
       eventSourceRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (aiHealth?.cuda === false) {
+      const defaults = AI_VISIBILITY_SETTINGS.readable;
+      setAiPreset("preview");
+      setAiReadabilityMode("readable");
+      setAiCandidates(2);
+      setAiStrength(defaults.strength);
+      setAiControlScale(defaults.control);
+    }
+
+    if (aiHealth?.cuda === true) {
+      setAllowCpuGeneration(false);
+    }
+  }, [aiHealth?.cuda]);
 
   useEffect(() => {
     const worker = workerRef.current;
@@ -367,6 +399,10 @@ export default function App() {
   }
 
   function updateAiReadabilityMode(nextMode: AiReadabilityMode): void {
+    if (aiHealth?.cuda === false && nextMode === "max_hidden") {
+      nextMode = "readable";
+    }
+
     const defaults = AI_VISIBILITY_SETTINGS[nextMode];
     setAiReadabilityMode(nextMode);
     setAiStrength(defaults.strength);
@@ -464,14 +500,19 @@ export default function App() {
     }
   }
 
+  async function fetchAiHealth(): Promise<ApiHealth> {
+    const response = await fetch(`${API_BASE}/api/health`);
+    if (!response.ok) {
+      throw new Error(`Health request failed: ${response.status}`);
+    }
+
+    return (await response.json()) as ApiHealth;
+  }
+
   async function refreshAiHealth(): Promise<void> {
     try {
-      const response = await fetch(`${API_BASE}/api/health`);
-      if (!response.ok) {
-        throw new Error(`Health request failed: ${response.status}`);
-      }
-
-      setAiHealth((await response.json()) as ApiHealth);
+      const health = await fetchAiHealth();
+      setAiHealth(health);
       setAiApiError(null);
     } catch (error) {
       setAiHealth(null);
@@ -485,6 +526,19 @@ export default function App() {
     setAiApiError(null);
 
     try {
+      const runtime = await fetchAiHealth();
+      setAiHealth(runtime);
+      const cudaReady = runtime.cuda === true;
+      const cpuFallbackReady = runtime.cuda === false && runtime.cpu_fallback_available !== false && !runtime.runtime_error;
+
+      if (!cudaReady && (!cpuFallbackReady || !allowCpuGeneration)) {
+        setAiApiError(runtime.runtime_error || CPU_FALLBACK_MESSAGE);
+        return;
+      }
+
+      const requestPreset = cudaReady ? aiPreset : "preview";
+      const requestReadability = cudaReady || aiReadabilityMode !== "max_hidden" ? aiReadabilityMode : "readable";
+      const requestCandidates = cudaReady ? aiCandidates : Math.min(aiCandidates, 4);
       const response = await fetch(`${API_BASE}/api/jobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -492,19 +546,20 @@ export default function App() {
           payload,
           prompt: aiPrompt,
           negative_prompt: aiNegativePrompt,
-          preset: aiPreset,
-          readability_mode: aiReadabilityMode,
+          preset: requestPreset,
+          readability_mode: requestReadability,
           reference_mode: referenceImageDataUrl ? referenceMode : "none",
           reference_image_data_url: referenceImageDataUrl,
-          num_candidates: aiCandidates,
+          num_candidates: requestCandidates,
           seed: aiSeed,
           strength: aiStrength,
-          controlnet_conditioning_scale: aiControlScale
+          controlnet_conditioning_scale: aiControlScale,
+          allow_cpu: !cudaReady && allowCpuGeneration
         })
       });
 
       if (!response.ok) {
-        throw new Error(`Job request failed: ${response.status}`);
+        throw new Error(await readApiError(response));
       }
 
       const job = (await response.json()) as AiJob;
@@ -541,6 +596,31 @@ export default function App() {
   const sizeRatio = region.size / Math.min(baseImage.width, baseImage.height);
   const aiBusy = aiJob?.status === "queued" || aiJob?.status === "running";
   const aiGoodCandidates = aiJob?.results.length ?? 0;
+  const cudaReady = aiHealth?.cuda === true;
+  const backendOnline = aiHealth !== null;
+  const cpuFallbackAvailable = aiHealth?.cuda === false && aiHealth.cpu_fallback_available !== false && !aiHealth.runtime_error;
+  const canStartAi = Boolean(payload.trim()) && !aiBusy && (cudaReady || (cpuFallbackAvailable && allowCpuGeneration));
+  const healthTone = !backendOnline ? "offline" : cudaReady ? "ready" : cpuFallbackAvailable ? "warn" : "offline";
+  const healthTitle = !backendOnline ? "AI backend offline" : cudaReady ? aiHealth.device ?? "CUDA ready" : "No CUDA detected";
+  const healthSubtitle = !backendOnline
+    ? aiApiError ?? "Run launch.ps1"
+    : cudaReady
+      ? vramLabel(aiHealth)
+      : aiHealth.runtime_error ?? "Slow CPU fallback is available.";
+  const generateButtonText = aiBusy
+    ? "Generating"
+    : !backendOnline
+      ? "AI unavailable"
+      : cudaReady
+        ? "Generate AI"
+        : allowCpuGeneration
+          ? "Generate on CPU"
+          : "Enable CPU fallback";
+  const generateButtonTitle = !backendOnline
+    ? "Start the AI backend first"
+    : cudaReady
+      ? "Generate AI QR candidates"
+      : "CPU generation is slow and must be enabled first";
 
   return (
     <main className="app-shell">
@@ -616,23 +696,45 @@ export default function App() {
           <span>AI QR Studio</span>
         </div>
 
-        <div className={`ai-health ${aiHealth?.cuda ? "ready" : "offline"}`}>
+        <div className={`ai-health ${healthTone}`}>
           <Server size={17} aria-hidden="true" />
           <div>
-            <strong>{aiHealth?.cuda ? aiHealth.device ?? "CUDA ready" : "AI backend offline"}</strong>
-            <span>{aiHealth?.cuda ? vramLabel(aiHealth) : aiApiError ?? "Run launch.ps1"}</span>
+            <strong>{healthTitle}</strong>
+            <span>{healthSubtitle}</span>
           </div>
           <button type="button" className="mini-icon-button" onClick={refreshAiHealth} title="Refresh AI backend status">
             <RefreshCw size={15} aria-hidden="true" />
           </button>
         </div>
 
+        {backendOnline && !cudaReady ? (
+          <div className={`warning ${cpuFallbackAvailable ? "warn" : "danger"} cpu-fallback-warning`}>
+            {cpuFallbackAvailable ? <Cpu size={17} aria-hidden="true" /> : <AlertTriangle size={17} aria-hidden="true" />}
+            <div>
+              <strong>{cpuFallbackAvailable ? "CPU fallback available" : "AI runtime is not ready"}</strong>
+              <p>
+                {cpuFallbackAvailable
+                  ? "Stable Diffusion can run without CUDA, but it may take a very long time. Preview settings are used by default."
+                  : aiHealth.runtime_error ?? "Install the AI runtime before generating candidates."}
+              </p>
+              {cpuFallbackAvailable ? (
+                <label className="checkbox-line">
+                  <input type="checkbox" checked={allowCpuGeneration} onChange={(event) => setAllowCpuGeneration(event.target.checked)} />
+                  <span>Allow slow CPU generation</span>
+                </label>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
         <div className="field-grid">
           <label className="field">
             <span>AI preset</span>
             <select value={aiPreset} onChange={(event) => setAiPreset(event.target.value as AiPreset)}>
               <option value="preview">Preview</option>
-              <option value="final">Final</option>
+              <option value="final" disabled={!cudaReady}>
+                Final
+              </option>
             </select>
           </label>
 
@@ -641,8 +743,12 @@ export default function App() {
             <select value={aiCandidates} onChange={(event) => setAiCandidates(Number(event.target.value))}>
               <option value={2}>2</option>
               <option value={4}>4</option>
-              <option value={8}>8</option>
-              <option value={12}>12</option>
+              <option value={8} disabled={!cudaReady}>
+                8
+              </option>
+              <option value={12} disabled={!cudaReady}>
+                12
+              </option>
             </select>
           </label>
         </div>
@@ -651,7 +757,9 @@ export default function App() {
           <label className="field">
             <span>QR visibility</span>
             <select value={aiReadabilityMode} onChange={(event) => updateAiReadabilityMode(event.target.value as AiReadabilityMode)}>
-              <option value="max_hidden">Max hidden</option>
+              <option value="max_hidden" disabled={!cudaReady}>
+                Max hidden
+              </option>
               <option value="balanced">Balanced</option>
               <option value="readable">Readable QR</option>
             </select>
@@ -716,9 +824,9 @@ export default function App() {
         </label>
 
         <div className="button-row">
-          <button type="button" className="icon-button primary" onClick={startAiJob} disabled={aiBusy || !payload.trim()} title="Generate AI QR candidates">
+          <button type="button" className="icon-button primary" onClick={startAiJob} disabled={!canStartAi} title={generateButtonTitle}>
             {aiBusy ? <Loader2 size={18} aria-hidden="true" /> : <Play size={18} aria-hidden="true" />}
-            <span>{aiBusy ? "Generating" : "Generate AI"}</span>
+            <span>{generateButtonText}</span>
           </button>
           <button type="button" className="icon-button" onClick={cancelAiJob} disabled={!aiBusy} title="Cancel AI job">
             <XCircle size={18} aria-hidden="true" />

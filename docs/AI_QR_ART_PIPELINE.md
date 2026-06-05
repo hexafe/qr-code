@@ -60,7 +60,7 @@ The default config is `ai/qr-diffusion/config/pieczarka-archive.json`.
    ```bash
    npm run ai:generate
    ```
-   This command intentionally fails fast when CUDA is unavailable. CPU generation is possible only for smoke tests by passing `--allow-cpu` directly to `ai/qr-diffusion/src/generate.py`, but the production-size config is GPU-oriented.
+   This command uses CUDA automatically when available and fails fast when CUDA is unavailable. CPU generation is available by passing `--allow-cpu` directly to `ai/qr-diffusion/src/generate.py`, but the webapp requires an explicit slow CPU fallback confirmation before sending CPU jobs.
 
 4. Validate candidates:
    ```bash
